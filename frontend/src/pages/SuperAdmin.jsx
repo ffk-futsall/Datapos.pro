@@ -43,7 +43,7 @@ import {
   EyeOff,
   Calendar,
   Ban,
-  RefreshCw, Sparkles, Globe, UserCircle, ChevronRight } from 'lucide-react';
+  RefreshCw, Sparkles, Globe, UserCircle, ChevronRight, Megaphone } from 'lucide-react';
 import { toast } from 'sonner';
 import { apiErrorMessage } from '../lib/apiError';
 import '../super-admin.css';
@@ -91,6 +91,8 @@ const SuperAdmin = () => {
     admin_full_name: '',
     subscription_months: 1
   });
+  const [showMessageDialog, setShowMessageDialog] = useState(false);
+  const [messageData, setMessageData] = useState({ tenant_id: '', tenant_name: '', enabled: true, title: '', text: '', interval_hours: 1 });
   const [showSubscriptionDialog, setShowSubscriptionDialog] = useState(false);
   const [subscriptionData, setSubscriptionData] = useState({
     tenant_id: '',
@@ -174,6 +176,40 @@ const SuperAdmin = () => {
       subscription_months: 1
     });
     setShowDialog(true);
+  };
+
+  const openMessageDialog = (tenant) => {
+    const m = tenant.top_up_message || {};
+    setMessageData({
+      tenant_id: tenant.id,
+      tenant_name: tenant.company_name,
+      enabled: m.enabled ?? true,
+      was_enabled: !!m.enabled,
+      title: m.title || '',
+      text: m.text || '',
+      interval_hours: m.interval_hours || 1,
+    });
+    setShowMessageDialog(true);
+  };
+
+  const handleSaveMessage = async (enabledOverride) => {
+    if (!beginMutation()) return;
+    try {
+      const enabled = typeof enabledOverride === 'boolean' ? enabledOverride : messageData.enabled;
+      await api.put(`/tenants/${messageData.tenant_id}/message`, {
+        enabled,
+        title: messageData.title,
+        text: messageData.text,
+        interval_hours: Number(messageData.interval_hours),
+      });
+      toast.success(enabled ? 'Mesazhi u ruajt dhe do të shfaqet te firma' : 'Mesazhi u çaktivizua');
+      setShowMessageDialog(false);
+      await loadTenants();
+    } catch (error) {
+      reportError(error, 'Gabim gjatë ruajtjes së mesazhit');
+    } finally {
+      endMutation();
+    }
   };
 
   const openSubscriptionDialog = (tenant) => {
@@ -549,6 +585,15 @@ const SuperAdmin = () => {
                         title="Menaxho Abonimin"
                       >
                         <Calendar className="h-4 w-4" />
+                      </Button>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className={tenant.top_up_message?.enabled ? 'text-amber-600 bg-amber-50 hover:bg-amber-100' : 'text-amber-500 hover:bg-amber-50'}
+                        disabled={saving} onClick={() => openMessageDialog(tenant)}
+                        title={tenant.top_up_message?.enabled ? 'Mesazhi aktiv - ndrysho' : 'Dërgo mesazh te firma'}
+                      >
+                        <Megaphone className="h-4 w-4" />
                       </Button>
                       <Select 
                         value={tenant.status} 
@@ -1242,6 +1287,50 @@ const SuperAdmin = () => {
               {loading ? 'Duke përditësuar...' : 
                subscriptionData.action === 'extend' ? 'Zgjat Abonimin' :
                subscriptionData.action === 'suspend' ? 'Pezullo' : 'Aktivizo'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Mesazhi / Top-up per firmen */}
+      <Dialog open={showMessageDialog} onOpenChange={setShowMessageDialog}>
+        <DialogContent className="sm:max-w-lg">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2"><Megaphone className="h-5 w-5 text-amber-500" /> Mesazh për firmën</DialogTitle>
+            <CardDescription>{messageData.tenant_name} — shfaqet te administratori, menaxheri dhe arkëtari kur hapin panelin ose arkën.</CardDescription>
+          </DialogHeader>
+          <div className="space-y-4 py-2">
+            <div>
+              <Label>Titulli (opsional)</Label>
+              <Input value={messageData.title} maxLength={120} placeholder="p.sh. Njoftim i rëndësishëm"
+                onChange={(e) => setMessageData({ ...messageData, title: e.target.value })} />
+            </div>
+            <div>
+              <Label>Teksti i mesazhit</Label>
+              <Textarea rows={5} value={messageData.text} maxLength={1500} placeholder="Shkruani çfarë dëshironi t'i shfaqet firmës..."
+                onChange={(e) => setMessageData({ ...messageData, text: e.target.value })} />
+              <p className="text-xs text-gray-400 mt-1">{messageData.text.length}/1500</p>
+            </div>
+            <div>
+              <Label>Shfaqe përsëri pasi ta largojnë</Label>
+              <Select value={String(messageData.interval_hours)} onValueChange={(v) => setMessageData({ ...messageData, interval_hours: Number(v) })}>
+                <SelectTrigger><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  {[1, 3, 5, 12, 24].map((h) => (
+                    <SelectItem key={h} value={String(h)}>Çdo {h} orë</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <p className="text-xs text-gray-500 mt-1">Kur ta largojnë, mesazhi rishfaqet automatikisht pas kësaj kohe.</p>
+            </div>
+          </div>
+          <DialogFooter className="gap-2">
+            {messageData.was_enabled && (
+              <Button variant="outline" className="text-red-500 mr-auto" disabled={saving} onClick={() => handleSaveMessage(false)}>Çaktivizo</Button>
+            )}
+            <Button variant="outline" onClick={() => setShowMessageDialog(false)}>Anulo</Button>
+            <Button className="bg-[#0E4B49] hover:bg-[#0A3634]" disabled={saving || !messageData.text.trim()} onClick={() => handleSaveMessage(true)}>
+              {saving ? 'Duke ruajtur...' : 'Ruaj dhe shfaq'}
             </Button>
           </DialogFooter>
         </DialogContent>

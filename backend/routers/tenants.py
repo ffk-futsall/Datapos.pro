@@ -9,6 +9,8 @@ from dateutil.relativedelta import relativedelta
 import qrcode
 import io
 import base64
+import math
+from datetime import timedelta
 
 from database import db
 from models import (
@@ -107,6 +109,121 @@ async def get_all_tenants(current_user: dict = Depends(get_current_user)):
         tenant["sales_count"] = await db.sales.count_documents({"tenant_id": tenant["id"]})
     
     return tenants
+
+
+# ============ MESAZHI / TOP-UP PER FIRMAT ============
+# Super admin cakton nje mesazh qe shfaqet te administratori, menaxheri dhe arketari
+# i firmes (kur hapet paneli dhe kur hapet arka). Perdoruesi mund ta largoje; mesazhi
+# shfaqet perseri pas intervalit te caktuar nga super admin.
+ALLOWED_MESSAGE_INTERVALS = (1, 3, 5, 12, 24)
+
+
+class TenantMessageWrite(BaseModel):
+    enabled: bool = True
+    title: str = ""
+    text: str = ""
+    interval_hours: int = 1
+
+
+def _is_super(user: dict) -> bool:
+    return user.get("role") == "super_admin" or user.get("role") == UserRole.SUPER_ADMIN
+
+
+def _parse_iso(value):
+    try:
+        parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except (TypeError, ValueError):
+        return None
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+
+
+@router.get("/my-message")
+async def get_my_message(current_user: dict = Depends(get_current_user)):
+    """Mesazhi aktiv per firmen e perdoruesit. 'show' = duhet shfaqur tani;
+    'next_in_seconds' = pas sa sekondash behet i dukshem perseri (pas largimit)."""
+    hidden = {"show": False, "message": None, "next_in_seconds": None}
+    tenant_id = current_user.get("tenant_id")
+    if _is_super(current_user) or not tenant_id:
+        return hidden
+    tenant = await db.tenants.find_one({"id": tenant_id}, {"_id": 0, "top_up_message": 1})
+    msg = (tenant or {}).get("top_up_message")
+    if not msg or not msg.get("enabled") or not (msg.get("text") or "").strip():
+        return hidden
+    interval = msg.get("interval_hours") if msg.get("interval_hours") in ALLOWED_MESSAGE_INTERVALS else 1
+    payload = {
+        "id": msg.get("message_id"), "title": msg.get("title") or "",
+        "text": msg.get("text"), "interval_hours": interval,
+    }
+    dismissal = await db.tenant_message_dismissals.find_one(
+        {"tenant_id": tenant_id, "user_id": current_user["id"], "message_id": msg.get("message_id")},
+        {"_id": 0},
+    )
+    dismissed_at = _parse_iso(dismissal.get("dismissed_at")) if dismissal else None
+    if dismissed_at:
+        remaining = (dismissed_at + timedelta(hours=interval) - datetime.now(timezone.utc)).total_seconds()
+        if remaining > 0:
+            return {"show": False, "message": None, "next_in_seconds": math.ceil(remaining)}
+    return {"show": True, "message": payload, "next_in_seconds": None}
+
+
+class MessageDismiss(BaseModel):
+    message_id: str
+
+
+@router.post("/my-message/dismiss")
+async def dismiss_my_message(body: MessageDismiss, current_user: dict = Depends(get_current_user)):
+    """Largon mesazhin per kete perdorues; do te shfaqet perseri pas intervalit."""
+    tenant_id = current_user.get("tenant_id")
+    if _is_super(current_user) or not tenant_id:
+        return {"success": True}
+    tenant = await db.tenants.find_one({"id": tenant_id}, {"_id": 0, "top_up_message": 1})
+    msg = (tenant or {}).get("top_up_message") or {}
+    if msg.get("message_id") != body.message_id:
+        return {"success": True}  # mesazhi u ndryshua nderkohe; do te rishfaqet me versionin e ri
+    await db.tenant_message_dismissals.update_one(
+        {"tenant_id": tenant_id, "user_id": current_user["id"]},
+        {"$set": {"message_id": body.message_id, "dismissed_at": datetime.now(timezone.utc).isoformat()}},
+        upsert=True,
+    )
+    return {"success": True}
+
+
+@router.get("/{tenant_id}/message")
+async def get_tenant_message(tenant_id: str, current_user: dict = Depends(get_current_user)):
+    if not _is_super(current_user):
+        raise HTTPException(status_code=403, detail="Vetëm Super Admin ka akses")
+    tenant = await db.tenants.find_one({"id": tenant_id}, {"_id": 0, "top_up_message": 1})
+    if not tenant:
+        raise HTTPException(status_code=404, detail="Firma nuk u gjet")
+    return tenant.get("top_up_message") or {"enabled": False, "title": "", "text": "", "interval_hours": 1}
+
+
+@router.put("/{tenant_id}/message")
+async def set_tenant_message(tenant_id: str, data: TenantMessageWrite, current_user: dict = Depends(get_current_user)):
+    if not _is_super(current_user):
+        raise HTTPException(status_code=403, detail="Vetëm Super Admin ka akses")
+    if data.interval_hours not in ALLOWED_MESSAGE_INTERVALS:
+        raise HTTPException(status_code=422, detail="Intervali duhet të jetë 1, 3, 5, 12 ose 24 orë")
+    title, text = data.title.strip(), data.text.strip()
+    if len(title) > 120:
+        raise HTTPException(status_code=422, detail="Titulli mund të ketë maksimumi 120 shkronja")
+    if len(text) > 1500:
+        raise HTTPException(status_code=422, detail="Mesazhi mund të ketë maksimumi 1500 shkronja")
+    if data.enabled and not text:
+        raise HTTPException(status_code=422, detail="Shkruani tekstin e mesazhit")
+    if not await db.tenants.find_one({"id": tenant_id}, {"_id": 1}):
+        raise HTTPException(status_code=404, detail="Firma nuk u gjet")
+    message = {
+        "enabled": data.enabled, "title": title, "text": text,
+        "interval_hours": data.interval_hours,
+        # ID e re => cdo ruajtje e rishfaq mesazhin menjehere te te gjithe perdoruesit
+        "message_id": str(uuid.uuid4()),
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+    }
+    await db.tenants.update_one({"id": tenant_id}, {"$set": {"top_up_message": message}})
+    await db.tenant_message_dismissals.delete_many({"tenant_id": tenant_id})
+    await log_audit(current_user["id"], "set_tenant_message", "tenant", tenant_id, {"enabled": data.enabled, "interval_hours": data.interval_hours})
+    return message
 
 
 @router.post("", response_model=TenantResponse)

@@ -8,6 +8,7 @@ import {
 } from 'lucide-react';
 import { Avatar, AvatarFallback } from './ui/avatar';
 import AIAssistant from './AIAssistant';
+import TenantMessagePopup from './TenantMessagePopup';
 
 const MainLayout = () => {
   const { user, logout } = useAuth();
@@ -202,6 +203,7 @@ const MainLayout = () => {
         </div>
       </main>
     <AIAssistant />
+    <TenantMessagePopup />
     </div>
   );
 };

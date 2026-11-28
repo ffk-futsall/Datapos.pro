@@ -135,6 +135,7 @@ class TenantResponse(BaseModel):
     sales_count: Optional[int] = 0
     nui: Optional[str] = None
     nf: Optional[str] = None
+    top_up_message: Optional[dict] = None  # Mesazhi/top-up i caktuar nga super admin
 
 class TenantPublicInfo(BaseModel):
     id: str

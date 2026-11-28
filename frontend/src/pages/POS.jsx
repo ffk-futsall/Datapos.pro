@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { api, useAuth } from '../App';
+import TenantMessagePopup from '../components/TenantMessagePopup';
 import { toast } from 'sonner';
 import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/card';
 import { Button } from '../components/ui/button';
@@ -4163,4 +4164,11 @@ const addToCart = useCallback((product, mode = null) => {
   return posContent;
 };
 
-export default POS;
+const POSWithMessage = () => (
+  <>
+    <POS />
+    <TenantMessagePopup />
+  </>
+);
+
+export default POSWithMessage;
