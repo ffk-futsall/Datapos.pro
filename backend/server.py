@@ -198,3 +198,6 @@ async def reporting_cache_policy(request, call_next):
         response.headers["Expires"] = "0"
         response.headers["X-DataPOS-Reporting"] = "sales-panel-v2"
     return response
+
+from routers import resto
+app.include_router(resto.router, prefix="/api")
