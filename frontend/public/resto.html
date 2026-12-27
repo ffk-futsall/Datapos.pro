@@ -1,0 +1,58 @@
+<!doctype html><html lang="sq"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>DataPOS Resto</title>
+<style>
+:root{color-scheme:light dark;--bg:#eef2f1;--card:#fff;--ink:#13302c;--line:#cfdbd8;--main:#0f6b5c;--busy:#f2b134}
+@media(prefers-color-scheme:dark){:root{--bg:#0e1b19;--card:#172825;--ink:#e6f1ee;--line:#2c433f;--main:#2a9d88}}
+body{margin:0;font:15px system-ui,sans-serif;background:var(--bg);color:var(--ink)}
+header,main{padding:12px;max-width:1100px;margin:auto}header,.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+button,input,select{font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:10px 14px}
+button{cursor:pointer}.on{background:var(--main);color:#fff;border-color:var(--main)}.busy{background:var(--busy);color:#222}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:8px}.grid button{min-height:80px}
+.pos{display:grid;grid-template-columns:1fr 300px;gap:14px}@media(max-width:700px){.pos{grid-template-columns:1fr}}
+aside{background:var(--card);padding:14px;border-radius:12px}aside .row{justify-content:space-between;margin:8px 0}
+</style>
+<header id="nav"></header><main id="app"></main>
+<script>
+const $=id=>document.getElementById(id), esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+let demo=false,base,token,sub,menu=[],orders=[],table=null,cart={},view='tables',cat='Të gjitha',stock=[];
+const D={menu:[['Pica Margarita','Pica',5.5,1.6],['Burger pule','Burger',4.5,1.7],['Pasta Alfredo','Pasta',6,2],['Sallatë Cezar','Sallata',4,1.3],['Makiato','Pije',1,.25],['Lëng portokalli','Pije',2,.7]].map(([name,category,price,cost],i)=>({id:'m'+i,name,category,price,cost,recipe:[]})),orders:[]};
+async function api(path,body){
+ if(demo)return fake(path,body);
+ const r=await fetch(base+'/api'+path,{method:body?'POST':'GET',headers:{'Content-Type':'application/json','X-Tenant-Subdomain':sub,...(token&&{Authorization:'Bearer '+token})},body:body&&JSON.stringify(body)});
+ const d=await r.json().catch(()=>({}));
+ if(!r.ok)throw Error(typeof d.detail=='string'?d.detail:'Kërkesa dështoi ('+r.status+')');return d}
+function fake(p,b){
+ const open=()=>D.orders.filter(o=>!o.method);
+ if(p=='/resto/menu'){if(b)D.menu.push({...b,id:'m'+Date.now(),cost:0});return D.menu}
+ if(p=='/resto/orders/open')return open();
+ if(p=='/products')return [];
+ if(p=='/resto/report'){const paid=D.orders.filter(o=>o.method),top={};let total=0,cost=0;
+  paid.forEach(o=>o.items.forEach(l=>{total+=l.qty*l.price;cost+=l.qty*l.cost;top[l.name]=(top[l.name]||0)+l.qty}));
+  return{total,count:paid.length,profit:total-cost,top:Object.entries(top).sort((a,b)=>b[1]-a[1]).slice(0,5)}}
+ if(p=='/resto/orders'){let o=open().find(o=>o.table==b.table);if(!o)D.orders.push(o={id:'o'+Date.now(),table:b.table});
+  o.items=b.items.map(l=>({...D.menu.find(m=>m.id==l.menu_id),qty:l.qty}));return o}
+ D.orders.find(o=>o.id==p.split('/')[3]).method=b.method}
+const run=async f=>{try{await f()}catch(e){alert(e.message)}};
+function login(){$('app').innerHTML=`<h2>DataPOS Resto</h2><div class="row"><input id="u" placeholder="Adresa e API (https://…)"><input id="s" placeholder="Firma (subdomain)"><input id="n" placeholder="Përdoruesi"><input id="p" type="password" placeholder="Fjalëkalimi"><button class="on" onclick="run(enter)">Kyçu</button><button onclick="demo=true;run(load)">Provo demon</button></div>`}
+async function enter(){base=$('u').value.replace(/\/$/,'');sub=$('s').value.trim();token=(await api('/auth/login',{username:$('n').value,password:$('p').value})).access_token;await load()}
+async function load(){[menu,orders]=await Promise.all([api('/resto/menu'),api('/resto/orders/open')]);await go(view)}
+async function go(v){view=v;
+ $('nav').innerHTML=[['tables','Tavolinat'],['menu','Menyja'],['report','Raporti sot']].map(([k,n])=>`<button class="${v==k?'on':''}" onclick="run(()=>go('${k}'))">${n}</button>`).join('');
+ if(v=='tables'){orders=await api('/resto/orders/open');$('app').innerHTML='<div class="grid">'+[...Array(12)].map((_,i)=>{const o=orders.find(o=>o.table==''+(i+1));return `<button class="${o?'busy':''}" onclick="pick('${i+1}')">Tavolina ${i+1}<br>${o?o.total!=null?o.total.toFixed(2)+' €':'E zënë':'E lirë'}</button>`}).join('')+`<button class="on" onclick="pick('V'+Date.now())">Me vete</button></div>`}
+ if(v=='pos')pos();
+ if(v=='menu'){stock=await api('/products');$('app').innerHTML=`<div class="row"><input id="mn" placeholder="Emri"><input id="mc" placeholder="Kategoria"><input id="mp" type="number" step="0.01" placeholder="Çmimi €"></div><p>Receta: zgjidh përbërësin nga stoku dhe shkruaj sasinë.</p>${[0,1,2,3].map(i=>`<div class="row"><select id="i${i}"><option value="">Përbërësi</option>${stock.map(p=>`<option value="${esc(p.id)}">${esc(p.name)} (${esc(p.unit||'copë')})</option>`).join('')}</select><input id="q${i}" type="number" step="0.001" placeholder="Sasia"></div>`).join('')}<button class="on" onclick="run(addItem)">Ruaj artikullin</button>${menu.map(m=>`<p>${esc(m.name)}: ${m.price.toFixed(2)} €, kosto ${m.cost.toFixed(2)} €</p>`).join('')}`}
+ if(v=='report'){const r=await api('/resto/report');$('app').innerHTML=`<h2>${r.total.toFixed(2)} € shitje sot</h2><p>Porosi: ${r.count}<br>Mesatarja: ${(r.total/(r.count||1)).toFixed(2)} €<br>Fitimi bruto: ${r.profit.toFixed(2)} €</p><h3>Më të porositurat</h3>${r.top.map(t=>`<p>${esc(t[0])}: ${t[1]}</p>`).join('')||'Ende pa shitje.'}`}}
+async function addItem(){const recipe=[0,1,2,3].map(i=>({product_id:$('i'+i).value,qty:+$('q'+i).value})).filter(x=>x.product_id&&x.qty>0);
+ await api('/resto/menu',{name:$('mn').value,category:$('mc').value||'Të tjera',price:+$('mp').value,recipe});menu=await api('/resto/menu');await go('menu')}
+function pick(t){table=t;const o=orders.find(o=>o.table==t);cart={};o?.items.forEach(l=>cart[l.menu_id||l.id]=l.qty);run(()=>go('pos'))}
+function add(id,n){cart[id]=(cart[id]||0)+n;if(cart[id]<1)delete cart[id];pos()}
+function pos(){const lines=Object.entries(cart).map(([id,q])=>({...menu.find(m=>m.id==id),q}));
+ const cats=['Të gjitha',...new Set(menu.map(m=>m.category))];
+ $('app').innerHTML=`<div class="pos"><div><div class="row">${cats.map((c,i)=>`<button class="${c==cat?'on':''}" data-c="${i}">${esc(c)}</button>`).join('')}</div><p></p><div class="grid">${menu.filter(m=>cat=='Të gjitha'||m.category==cat).map(m=>`<button onclick="add('${m.id}',1)">${esc(m.name)}<br><b>${m.price.toFixed(2)} €</b></button>`).join('')||'Shto artikuj te Menyja.'}</div></div>
+ <aside><b>${table[0]=='V'?'Me vete':'Tavolina '+table}</b>${lines.map(l=>`<div class="row"><span>${esc(l.name)}</span><span><button onclick="add('${l.id}',-1)">−</button> ${l.q} <button onclick="add('${l.id}',1)">+</button></span></div>`).join('')}<h2>${lines.reduce((s,l)=>s+l.q*l.price,0).toFixed(2)} €</h2><div class="row"><button onclick="run(()=>send())">Ruaj porosinë</button><button class="on" onclick="run(()=>send('cash'))">Paguaj cash</button><button class="on" onclick="run(()=>send('bank'))">Paguaj me bankë</button></div></aside></div>`;
+ document.querySelectorAll('[data-c]').forEach(b=>b.onclick=()=>{cat=cats[b.dataset.c];pos()})}
+let sending=false;
+async function send(method){if(sending)return;sending=true;try{
+ const o=await api('/resto/orders',{table,items:Object.entries(cart).map(([menu_id,qty])=>({menu_id,qty}))});
+ if(method)await api('/resto/orders/'+o.id+'/pay',{method});await go('tables')}finally{sending=false}}
+login();
+</script></html>
